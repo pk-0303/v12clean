@@ -1,0 +1,63 @@
+{
+  "entities": {
+    "User": {
+      "title": "User Profile",
+      "description": "User profile data including roles and contact info",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Auth UID" },
+        "name": { "type": "string" },
+        "email": { "type": "string" },
+        "phone": { "type": "string" },
+        "address": { "type": "string" },
+        "isAdmin": { "type": "boolean", "description": "Whether the user is an admin" }
+      },
+      "required": ["userId", "email"]
+    },
+    "Service": {
+      "title": "Cleaning Service",
+      "description": "Available car cleaning services",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string" },
+        "price": { "type": "number" },
+        "description": { "type": "string" },
+        "duration": { "type": "string" }
+      },
+      "required": ["name", "price", "description", "duration"]
+    },
+    "Booking": {
+      "title": "Service Booking",
+      "description": "A booking request for a service",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "serviceId": { "type": "string" },
+        "serviceName": { "type": "string" },
+        "price": { "type": "number" },
+        "date": { "type": "string" },
+        "time": { "type": "string" },
+        "address": { "type": "string" },
+        "carModel": { "type": "string" },
+        "carType": { "type": "string" },
+        "status": { "type": "string", "enum": ["Pending", "Confirmed", "Completed", "Cancelled"] },
+        "createdAt": { "type": "number" }
+      },
+      "required": ["userId", "serviceId", "serviceName", "price", "date", "time", "address", "carModel", "carType", "status", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": "User",
+      "description": "Stores user profiles"
+    },
+    "/services/{serviceId}": {
+      "schema": "Service",
+      "description": "Stores available services"
+    },
+    "/bookings/{bookingId}": {
+      "schema": "Booking",
+      "description": "Stores user service bookings"
+    }
+  }
+}

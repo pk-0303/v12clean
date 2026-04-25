@@ -1,0 +1,156 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- PRIMITIVES & HELPERS ---
+    function isValidId(id) {
+      return id is string && id.size() > 0 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+    
+    function incoming() {
+      return request.resource.data;
+    }
+    
+    function existing() {
+      return resource.data;
+    }
+    
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isAppAdmin() {
+      return isSignedIn() && (
+        (request.auth.token.email == 'pushkarkadu03@gmail.com' && request.auth.token.email_verified == true) ||
+        (exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+         get(/databases/$(database)/documents/users/$(request.auth.uid)).data.isAdmin == true)
+      );
+    }
+    
+    function isOwner(uid) {
+      return isSignedIn() && request.auth.uid == uid;
+    }
+
+    // --- VALIDATION HELPERS ---
+    
+    function isValidUser(data) {
+      return data.keys().hasAll(['userId', 'email', 'name', 'phone', 'address', 'isAdmin']) && 
+             data.userId == request.auth.uid &&
+             data.email is string && data.email.size() <= 200 &&
+             data.name is string && data.name.size() <= 100 &&
+             data.phone is string && data.phone.size() <= 50 &&
+             data.address is string && data.address.size() <= 500 &&
+             data.isAdmin is bool &&
+             (data.isAdmin == false || (request.auth.token.email == 'pushkarkadu03@gmail.com' && request.auth.token.email_verified == true) || isAppAdmin());
+    }
+
+    function isValidService(data) {
+      return data.keys().hasAll(['name', 'price', 'description', 'duration']) && 
+             data.name is string && data.name.size() > 0 && data.name.size() <= 100 &&
+             data.price is number && data.price >= 0 &&
+             data.description is string && data.description.size() <= 2000 &&
+             data.duration is string && data.duration.size() <= 100;
+    }
+    
+    function isValidBookingCreate(data) {
+      return data.keys().hasAll(['userId', 'serviceId', 'serviceName', 'price', 'date', 'time', 'address', 'carModel', 'carType', 'status', 'paymentStatus', 'razorpayPaymentId', 'createdAt']) &&
+             data.userId == request.auth.uid &&
+             data.serviceId is string && data.serviceId.size() <= 128 &&
+             data.serviceName is string && data.serviceName.size() <= 100 &&
+             data.price is number && data.price >= 0 &&
+             data.date is string && data.date.size() <= 20 &&
+             data.time is string && data.time.size() <= 20 &&
+             data.address is string && data.address.size() <= 500 &&
+             data.carModel is string && data.carModel.size() <= 100 &&
+             data.carType is string && data.carType.size() <= 50 &&
+             data.status in ['Pending', 'Confirmed', 'Completed', 'Cancelled'] &&
+             data.paymentStatus in ['Paid', 'Unpaid'] &&
+             data.razorpayPaymentId is string && data.razorpayPaymentId.size() <= 256 &&
+             data.createdAt == request.time;
+    }
+    
+    function isValidBookingUpdate(data) {
+      return data.keys().hasAll(['userId', 'serviceId', 'serviceName', 'price', 'date', 'time', 'address', 'carModel', 'carType', 'status', 'paymentStatus', 'razorpayPaymentId', 'createdAt']) &&
+             data.userId is string && data.userId.size() <= 128 &&
+             data.serviceId is string && data.serviceId.size() <= 128 &&
+             data.serviceName is string && data.serviceName.size() <= 100 &&
+             data.price is number && data.price >= 0 &&
+             data.date is string && data.date.size() <= 20 &&
+             data.time is string && data.time.size() <= 20 &&
+             data.address is string && data.address.size() <= 500 &&
+             data.carModel is string && data.carModel.size() <= 100 &&
+             data.carType is string && data.carType.size() <= 50 &&
+             data.status in ['Pending', 'Confirmed', 'Completed', 'Cancelled'] &&
+             data.paymentStatus in ['Paid', 'Unpaid'] &&
+             data.razorpayPaymentId is string && data.razorpayPaymentId.size() <= 256;
+             // Do not check createdAt == request.time during update, since it shouldn't change
+    }
+
+    // --- COLLECTIONS ---
+
+    // 1. Users Collection
+    match /users/{userId} {
+      allow read: if isOwner(userId) || isAppAdmin();
+      allow create: if isOwner(userId) && isValidId(userId) && isValidUser(incoming()) && incoming().keys().size() == 6;
+      allow update: if (isOwner(userId) || isAppAdmin()) && 
+                    // Validate schema
+                    isValidUser(incoming()) &&
+                    // Ensure the userId doesn't change
+                    incoming().userId == existing().userId &&
+                    // Action 1: Regular profile update
+                    ((incoming().isAdmin == existing().isAdmin && incoming().diff(existing()).affectedKeys().hasOnly(['phone', 'address', 'name'])) ||
+                    // Action 2: Admin escalation (only by true admin or the hardcoded user)
+                     (((request.auth.token.email == 'pushkarkadu03@gmail.com' && request.auth.token.email_verified == true) || isAppAdmin()) && incoming().diff(existing()).affectedKeys().hasOnly(['isAdmin', 'phone', 'address', 'name'])));
+      allow delete: if isAppAdmin();
+    }
+
+    // 2. Services Collection
+    match /services/{serviceId} {
+      allow read: if true;
+      allow create: if isAppAdmin() && isValidId(serviceId) && isValidService(incoming()) && incoming().keys().size() == 4;
+      allow update: if isAppAdmin() && isValidService(incoming()) && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'price', 'description', 'duration']);
+      allow delete: if isAppAdmin();
+    }
+
+    // 3. Bookings Collection
+    match /bookings/{bookingId} {
+      allow get: if isAppAdmin() || (isSignedIn() && existing().userId == request.auth.uid);
+      allow list: if isAppAdmin() || (isSignedIn() && resource.data.userId == request.auth.uid);
+      
+      allow create: if isOwner(incoming().userId) && 
+                    isValidId(bookingId) &&
+                    isValidBookingCreate(incoming()) &&
+                    incoming().keys().size() == 13;
+      
+      allow update: if (isOwner(existing().userId) || isAppAdmin()) &&
+                    isValidBookingUpdate(incoming()) &&
+                    // Ensure immutable fields don't change
+                    incoming().userId == existing().userId &&
+                    incoming().serviceId == existing().serviceId &&
+                    incoming().serviceName == existing().serviceName &&
+                    incoming().price == existing().price &&
+                    incoming().date == existing().date &&
+                    incoming().time == existing().time &&
+                    incoming().address == existing().address &&
+                    incoming().carModel == existing().carModel &&
+                    incoming().carType == existing().carType &&
+                    incoming().paymentStatus == existing().paymentStatus &&
+                    incoming().razorpayPaymentId == existing().razorpayPaymentId &&
+                    incoming().createdAt == existing().createdAt &&
+                    // Status Lock - terminal states shouldn't be altered by normal user. Admins can.
+                    (existing().status != 'Completed' || isAppAdmin()) &&
+                    // Action: Cancel (User or Admin)
+                    (
+                      (incoming().status == 'Cancelled' && incoming().diff(existing()).affectedKeys().hasOnly(['status'])) ||
+                      // Action: Status Update (Admin only)
+                      (isAppAdmin() && incoming().status in ['Confirmed', 'Completed', 'Cancelled'] && incoming().diff(existing()).affectedKeys().hasOnly(['status']))
+                    );
+
+      allow delete: if isAppAdmin();
+    }
+  }
+}
